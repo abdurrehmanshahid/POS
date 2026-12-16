@@ -4,6 +4,7 @@ use App\Models\Lead;
 use App\Models\User;
 use App\Services\Audit;
 use App\Services\LeadRotation;
+use App\Support\Clock;
 use App\Support\Format;
 use Illuminate\Database\Eloquent\Builder;
 use Livewire\Volt\Component;
@@ -29,6 +30,20 @@ new class extends Component {
 
     /** '' everything visible, 'none' unassigned, 'mine' (staff), or a user id (leads.all). */
     public string $owner = '';
+
+    /** How far back to look, by when a lead came in: '' any time, or a key of PERIODS. */
+    public string $period = '';
+
+    public const PERIODS = [
+        'today' => 'Today',
+        'yesterday' => 'Yesterday',
+        'week' => 'Last 7 days',
+        '2weeks' => 'Last 2 weeks',
+        'month' => 'Last month',
+        '3months' => 'Last 3 months',
+        '6months' => 'Last 6 months',
+        'year' => 'Last year',
+    ];
 
     // ---- Add form -----------------------------------------------------------
     public bool $formOpen = false;
@@ -70,6 +85,38 @@ new class extends Component {
     public function updatedOwner(): void
     {
         $this->resetPage();
+    }
+
+    public function updatedPeriod(): void
+    {
+        $this->resetPage();
+    }
+
+    /**
+     * The chosen period as [from, until) UTC instants, or null for any time.
+     * Days are the institute's days (Clock::tz()), not UTC ones: a lead sent at
+     * 02:00 in Lahore counts as today's.
+     */
+    private function periodBounds(): ?array
+    {
+        if (! isset(self::PERIODS[$this->period])) {
+            return null;
+        }
+
+        $today = Clock::now()->startOfDay();
+
+        $from = match ($this->period) {
+            'today' => $today->copy(),
+            'yesterday' => $today->copy()->subDay(),
+            'week' => $today->copy()->subDays(6),
+            '2weeks' => $today->copy()->subDays(13),
+            'month' => $today->copy()->subMonthNoOverflow(),
+            '3months' => $today->copy()->subMonthsNoOverflow(3),
+            '6months' => $today->copy()->subMonthsNoOverflow(6),
+            'year' => $today->copy()->subYear(),
+        };
+
+        return [$from->utc(), $this->period === 'yesterday' ? $today->copy()->utc() : null];
     }
 
     public function newLead(): void
@@ -236,7 +283,11 @@ new class extends Component {
                 ->orderBy('name')->get(['id', 'name'])
             : collect();
 
+        $since = $this->periodBounds();
+
         $mine = fn () => Lead::visibleTo($user)
+            ->when($since, fn ($q) => $q->where('leads.created_at', '>=', $since[0])
+                ->when($since[1], fn ($q) => $q->where('leads.created_at', '<', $since[1])))
             ->when($this->owner === 'none', fn ($q) => $q->whereNull('assigned_to'))
             ->when(! $seeAll && $this->owner === 'mine', fn ($q) => $q->where('assigned_to', $user->id))
             ->when($seeAll && ctype_digit($this->owner), fn ($q) => $q->where('assigned_to', (int) $this->owner));
@@ -294,7 +345,13 @@ new class extends Component {
                     <option value="none">Only earlier leads</option>
                 </select>
             @endif
-            <x-ui.busy target="q,owner" label="Searching…" />
+            <select class="select" wire:model.live="period" style="width:auto;min-width:140px" title="Sort by">
+                <option value="">Sort by</option>
+                @foreach ($this::PERIODS as $key => $label)
+                    <option value="{{ $key }}">{{ $label }}</option>
+                @endforeach
+            </select>
+            <x-ui.busy target="q,owner,period" label="Searching…" />
             @if ($seeAll && $unassigned > 0)
                 <button class="btn btn-ghost" wire:click="openShare" title="Share the leads nobody has been given"><x-icon name="users" :size="16" />Share equally <span class="tnum" style="opacity:.65">{{ number_format($unassigned) }}</span></button>
             @endif
@@ -312,10 +369,10 @@ new class extends Component {
         @endforeach
     </div>
 
-    <div class="panel scroll-x" wire:loading.class="is-busy" wire:target="q,setTab,owner,gotoPage,nextPage,previousPage">
+    <div class="panel scroll-x" wire:loading.class="is-busy" wire:target="q,setTab,owner,period,gotoPage,nextPage,previousPage">
         @if ($leads->isEmpty())
             <div class="empty-state" style="padding:40px">
-                {{ $q !== '' ? 'No leads match that search.' : 'No leads in '.Lead::TABS[$tab][0].'.' }}
+                {{ $q !== '' ? 'No leads match that search.' : 'No leads in '.Lead::TABS[$tab][0].($period !== '' ? ' for '.strtolower($this::PERIODS[$period] ?? '') : '').'.' }}
             </div>
         @else
             <table class="table table-cards">
