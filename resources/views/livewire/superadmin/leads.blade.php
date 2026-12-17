@@ -70,7 +70,10 @@ new #[Layout('components.layouts.super')] class extends Component {
 
         $counts = $scoped()->selectRaw('stage, count(*) as n')->groupBy('stage')->pluck('n', 'stage');
 
-        $leads = $scoped()->whereIn('stage', Lead::TABS[$this->tab][1])
+        $tabCounts = collect(Lead::TABS)->map(fn ($t) => (int) $counts->only($t[1])->sum());
+        $tabCounts['contacted'] = $scoped()->inTab('contacted')->count();
+
+        $leads = $scoped()->inTab($this->tab)
             ->with(['assignee:id,name', 'contacter:id,name', 'commenter:id,name'])
             ->when($term !== '', fn ($q) => $q->where(fn ($w) => $w
                 ->where('name', 'like', '%'.$term.'%')
@@ -92,7 +95,7 @@ new #[Layout('components.layouts.super')] class extends Component {
         return [
             'leads' => $leads,
             'tones' => self::STAGE_TONES,
-            'tabCounts' => collect(Lead::TABS)->map(fn ($t) => (int) $counts->only($t[1])->sum()),
+            'tabCounts' => $tabCounts,
             'total' => (int) $counts->sum(),
             'rota' => $members->map(fn (User $u) => [
                 'user' => $u,

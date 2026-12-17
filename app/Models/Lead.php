@@ -75,6 +75,14 @@ class Lead extends Model
             if ($lead->assigned_to !== null) {
                 $lead->queued_at = null;
             }
+            // A lead past Initial (Unread) has been contacted, whichever stage
+            // it went to: one called and found not interested goes straight
+            // there without stopping at Contacted. Noted once, by whoever
+            // moved it, or its assignee when nobody is logged in.
+            if ($lead->stage !== 'unread' && $lead->contacted_at === null) {
+                $lead->contacted_at = now();
+                $lead->contacted_by ??= auth()->id() ?? $lead->assigned_to;
+            }
         });
 
         // Keep the contacter's average time to contact for that day up to
@@ -169,6 +177,21 @@ class Lead extends Model
 
         return $q->where(fn ($w) => $w->where('assigned_to', $user->id)
             ->orWhere(fn ($n) => $n->whereNull('assigned_to')->whereNull('queued_at')));
+    }
+
+    /**
+     * The leads one tab of the Leads screen lists. Contacted lists every lead
+     * that has been contacted, whatever stage it has moved on to since, so a
+     * lead also in Not interested or Won shows there too.
+     */
+    public function scopeInTab(Builder $q, string $tab): Builder
+    {
+        if ($tab === 'contacted') {
+            return $q->where(fn ($w) => $w->where('stage', 'contacted')
+                ->orWhere(fn ($c) => $c->whereNotNull('contacted_at')->where('stage', '!=', 'unread')));
+        }
+
+        return $q->whereIn('stage', self::TABS[$tab][1] ?? [$tab]);
     }
 
     /** Leads still being worked: not won, closed, not interested or not eligible. */

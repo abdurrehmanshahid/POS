@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Lead;
+use App\Models\LeadContactAverage;
 use App\Models\Role;
 use App\Models\SuperAdmin;
 use App\Models\User;
@@ -11,7 +12,9 @@ use App\Support\Format;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Livewire\Volt\Volt;
 use Tests\TestCase;
 
@@ -122,6 +125,74 @@ class LeadAssignmentTest extends TestCase
             // Narrowed to one person's leads.
             ->set('owner', (string) $this->ali->id)
             ->assertDontSee('Ayesha');
+    }
+
+    public function test_a_lead_moved_out_of_initial_to_any_stage_counts_as_contacted(): void
+    {
+        $called = $this->lead('Ayesha', $this->eman);
+        $keen = $this->lead('Bilal', $this->eman);
+        $waiting = $this->lead('Danish', $this->eman);
+
+        $this->travelTo(now()->startOfMinute());
+        Volt::actingAs($this->eman)->test('pages.leads')
+            ->call('move', $called->id, 'not_interested')
+            ->call('move', $keen->id, 'interested');
+
+        foreach ([$called, $keen] as $lead) {
+            $lead->refresh();
+            $this->assertSame($this->eman->id, $lead->contacted_by);
+            $this->assertEquals(now(), $lead->contacted_at);
+        }
+        $this->assertNull($waiting->fresh()->contacted_at);
+
+        // Listed under Contacted as well as their own stage; one still in
+        // Initial is not.
+        Volt::actingAs($this->eman)->test('pages.leads')
+            ->call('setTab', 'contacted')
+            ->assertSee('Ayesha')->assertSee('Bilal')->assertDontSee('Danish')
+            ->assertViewHas('tabCounts', fn ($c) => $c['contacted'] === 2 && $c['not_interested'] === 1)
+            ->call('setTab', 'not_interested')
+            ->assertSee('Ayesha')->assertDontSee('Bilal');
+    }
+
+    public function test_moving_a_lead_on_again_keeps_who_first_contacted_it_and_when(): void
+    {
+        $lead = $this->lead('Ayesha', $this->eman);
+        $this->travelTo(now()->startOfMinute());
+        Volt::actingAs($this->eman)->test('pages.leads')->call('move', $lead->id, 'contacted');
+        $first = $lead->fresh()->contacted_at;
+
+        $this->travel(2)->hours();
+        $admin = User::factory()->create(['role_id' => 'admin']);
+        Volt::actingAs($admin)->test('pages.leads')
+            ->call('move', $lead->id, 'interested')
+            ->call('move', $lead->id, 'contacted');
+
+        $this->assertSame($this->eman->id, $lead->fresh()->contacted_by);
+        $this->assertEquals($first, $lead->fresh()->contacted_at);
+    }
+
+    public function test_leads_moved_on_before_this_change_are_counted_as_contacted(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-15 06:00', 'UTC'));
+        $never = $this->lead('Ayesha', $this->eman);
+        $this->lead('Bilal', $this->ali);
+        $done = $this->lead('Danish', $this->saiqa);
+        $done->update(['contacted_by' => $this->ali->id, 'contacted_at' => now()->subHour()]);
+
+        // Moved as the old code did: stage only, nothing noted.
+        $this->travel(30)->minutes();
+        DB::table('leads')->where('id', $never->id)->update(['stage' => 'not_interested', 'stage_changed_at' => now()]);
+
+        (include database_path('migrations/2026_12_17_000001_count_every_lead_past_initial_as_contacted.php'))->up();
+
+        $never->refresh();
+        $this->assertSame($this->eman->id, $never->contacted_by);
+        $this->assertEquals(now(), $never->contacted_at);
+        $this->assertSame(1, LeadContactAverage::where('user_id', $this->eman->id)->value('leads'));
+        // Still in Initial: not contacted. Already noted: left as it was.
+        $this->assertNull(Lead::where('name', 'Bilal')->value('contacted_at'));
+        $this->assertSame($this->ali->id, $done->fresh()->contacted_by);
     }
 
     public function test_an_admin_can_hand_a_lead_to_somebody_else(): void
