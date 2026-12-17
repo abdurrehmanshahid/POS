@@ -173,12 +173,10 @@ new class extends Component {
             return;
         }
 
-        // Who contacted a lead is the login that moved it to Contacted, which
-        // is not always the person it is assigned to.
+        // Moving a lead out of Initial (Unread), to any stage, notes this login
+        // as having contacted it (see Lead::booted), which is not always the
+        // person it is assigned to.
         $changes = ['stage' => $stage, 'stage_changed_at' => now()];
-        if ($stage === 'contacted') {
-            $changes += ['contacted_by' => auth()->id(), 'contacted_at' => now()];
-        }
         // An earlier lead nobody had been given belongs to whoever works it
         // first, so it leaves everyone else's list.
         if ($lead->assigned_to === null && ! auth()->user()->can('leads.all')) {
@@ -294,8 +292,9 @@ new class extends Component {
 
         $counts = $mine()->selectRaw('stage, count(*) as n')->groupBy('stage')->pluck('n', 'stage');
         $tabCounts = collect(Lead::TABS)->map(fn ($t) => (int) $counts->only($t[1])->sum());
+        $tabCounts['contacted'] = $mine()->inTab('contacted')->count();
 
-        $leads = $mine()->whereIn('stage', Lead::TABS[$this->tab][1])
+        $leads = $mine()->inTab($this->tab)
             ->with(['assignee:id,name', 'contacter:id,name,shift_start,shift_end,shift_days', 'commenter:id,name'])
             ->when($term !== '', fn ($q) => $q->where(fn ($w) => $w
                 ->where('name', 'like', '%'.$term.'%')
