@@ -13,8 +13,8 @@ use Illuminate\Support\Collection;
 /**
  * Each person's average time to contact a lead, day by day.
  *
- * A lead counts on the day (institute clock) it was moved to Contacted, for
- * the login that moved it, and its wait is the time from reaching somebody's
+ * A lead counts on the day (institute clock) it was first moved out of
+ * Initial (Unread), to any stage, for the login that moved it, and its wait is the time from reaching somebody's
  * list (assigned_at), or from the start of their next shift if it reached
  * them off shift, to that move — Lead::waitSeconds(), the same figure as the
  * Time to contact pill on the Leads screen. A lead handed on after it was

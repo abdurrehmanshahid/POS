@@ -283,7 +283,7 @@ new class extends Component {
     @endif
 
     {{-- Average time to contact a lead: from reaching someone's list to being
-         moved to Contacted, per day. Green within 15 min, amber within the hour. --}}
+         first moved out of Initial (Unread), per day. Green within 15 min, amber within the hour. --}}
     @if ($contact)
         @php
             $tone = fn ($a) => App\Models\Lead::contactTone(intdiv($a['average_seconds'], 60));
