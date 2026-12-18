@@ -10,7 +10,7 @@ use Livewire\WithPagination;
 
 /**
  * Every lead, whoever it is assigned to, with who it went to and which login
- * moved it to Contacted. Read-only: leads are worked from the staff portal.
+ * contacted it (first moved it out of Initial). Read-only: leads are worked from the staff portal.
  */
 new #[Layout('components.layouts.super')] class extends Component {
     use WithPagination;
@@ -83,7 +83,7 @@ new #[Layout('components.layouts.super')] class extends Component {
             ->latest()
             ->paginate(50);
 
-        // Per person: leads held and won, and leads they moved to Contacted.
+        // Per person: leads held and won, and leads they contacted (first moved out of Initial).
         $held = Lead::query()
             ->selectRaw("assigned_to, count(*) as n, sum(case when stage = 'won' then 1 else 0 end) as won")
             ->groupBy('assigned_to')->get()->keyBy(fn ($r) => (int) $r->assigned_to);

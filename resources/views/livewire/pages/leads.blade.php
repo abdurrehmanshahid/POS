@@ -19,7 +19,8 @@ use Livewire\WithPagination;
  * Staff see the leads assigned to them, plus the earlier leads nobody has been
  * given yet; the first to move one of those takes it. `leads.all` sees everyone's, along with
  * who each lead is assigned to, and can hand a lead to somebody else. Everyone
- * sees when a lead was assigned, and who moved it to Contacted and when.
+ * sees when a lead was assigned, and who contacted it (first moved it out of
+ * Initial) and when.
  */
 new class extends Component {
     use WithPagination;
@@ -313,7 +314,7 @@ new class extends Component {
             // Nobody has contacted a lead that is still unread.
             'showContacted' => $this->tab !== 'unread',
             // How long each lead waited, from reaching someone's list to being contacted.
-            'showResponse' => $this->tab === 'contacted',
+            'showResponse' => $this->tab !== 'unread',
         ];
     }
 }; ?>
