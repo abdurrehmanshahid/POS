@@ -115,10 +115,12 @@ new class extends Component {
             return;
         }
 
-        // Who contacted a lead is the login that moved it to Contacted, which
-        // is not always the person it is assigned to.
+        // Moving a lead out of Initial (Unread) to any stage means someone
+        // reached it: whoever did is its contacter, which is not always the
+        // person it is assigned to. Only the first contact is kept, so a lead
+        // moved about afterwards is never counted twice.
         $changes = ['stage' => $stage, 'stage_changed_at' => now()];
-        if ($stage === 'contacted') {
+        if ($stage !== 'unread' && $lead->contacted_at === null) {
             $changes += ['contacted_by' => auth()->id(), 'contacted_at' => now()];
         }
         // An earlier lead nobody had been given belongs to whoever works it
@@ -201,7 +203,7 @@ new class extends Component {
             // Nobody has contacted a lead that is still unread.
             'showContacted' => $this->tab !== 'unread',
             // How long each lead waited, from reaching someone's list to being contacted.
-            'showResponse' => $this->tab === 'contacted',
+            'showResponse' => $this->tab !== 'unread',
         ];
     }
 }; ?>

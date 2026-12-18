@@ -117,7 +117,7 @@ class Lead extends Model
         return $this->belongsTo(User::class, 'assigned_to')->withTrashed();
     }
 
-    /** The login that moved the lead to Contacted. */
+    /** The login that first moved the lead out of Initial (Unread). */
     public function contacter(): BelongsTo
     {
         return $this->belongsTo(User::class, 'contacted_by')->withTrashed();

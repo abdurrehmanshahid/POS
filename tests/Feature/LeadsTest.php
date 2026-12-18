@@ -40,6 +40,30 @@ class LeadsTest extends TestCase
         $this->assertSame('demo', $lead->fresh()->stage);
     }
 
+    public function test_moving_a_lead_out_of_unread_to_any_stage_counts_as_contacting_it_once(): void
+    {
+        $user = $this->admin();
+        $other = User::factory()->create(['role_id' => 'admin']);
+        $lead = Lead::create(['name' => 'Ayesha', 'source' => 'manual', 'stage' => 'unread', 'assigned_to' => $user->id]);
+
+        // Straight from Initial to Interested: that is a contact.
+        Volt::actingAs($user)->test('pages.leads')->call('move', $lead->id, 'interested');
+        $lead->refresh();
+        $this->assertSame($user->id, $lead->contacted_by);
+        $this->assertNotNull($lead->contacted_at);
+        $first = $lead->contacted_at;
+
+        // Moved about later, even back to Contacted by someone else: still the first contact.
+        $this->travel(10)->minutes();
+        Volt::actingAs($other)->test('pages.leads')
+            ->call('move', $lead->id, 'contacted')
+            ->call('move', $lead->id, 'not_interested');
+        $lead->refresh();
+        $this->assertSame($user->id, $lead->contacted_by);
+        $this->assertTrue($first->equalTo($lead->contacted_at));
+        $this->assertSame(1, Lead::whereNotNull('contacted_by')->count());
+    }
+
     public function test_the_page_is_closed_without_the_permission(): void
     {
         $this->seed(RolePermissionSeeder::class);
