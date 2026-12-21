@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\ChallanController;
+use App\Http\Controllers\LeadExportController;
 use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\ReportExportController;
 use App\Http\Controllers\StudentExportController;
@@ -96,6 +97,8 @@ Route::middleware('auth')->group(function () {
         });
         Route::get('students/export', [StudentExportController::class, 'export'])
             ->middleware('permission:students.view')->name('students.export');
+        Route::get('leads/export', [LeadExportController::class, 'export'])
+            ->middleware('permission:leads.manage')->name('leads.export');
         Route::get('reports/export', ReportExportController::class)
             ->middleware('permission:reports.view')->name('reports.export');
     });

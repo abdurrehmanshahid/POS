@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Services\LeadContactTimes;
 use App\Support\Clock;
+use App\Support\Contact;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -20,6 +21,7 @@ class Lead extends Model
     public const STAGES = [
         'unread' => 'Unread',
         'contacted' => 'Contacted',
+        'not_answering' => 'Not answering',
         'outline_shared' => 'Outline shared',
         'demo' => 'Demo / workshop',
         'interested' => 'Interested',
@@ -36,6 +38,7 @@ class Lead extends Model
     public const TABS = [
         'unread' => ['Initial (Unread)', ['unread']],
         'contacted' => ['Contacted', ['contacted']],
+        'not_answering' => ['Not answering', ['not_answering']],
         'outline_shared' => ['Outline shared', ['outline_shared']],
         'demo' => ['Demo / workshop', ['demo']],
         'interested' => ['Interested', ['interested']],
@@ -43,6 +46,18 @@ class Lead extends Model
         'not_eligible' => ['Not eligible', ['not_eligible']],
         'won' => ['Won', ['won']],
         'closed' => ['Closed', ['closed']],
+    ];
+
+    /** How far back the Leads screen and its export look, by when a lead came in. */
+    public const PERIODS = [
+        'today' => 'Today',
+        'yesterday' => 'Yesterday',
+        'week' => 'Last 7 days',
+        '2weeks' => 'Last 2 weeks',
+        'month' => 'Last month',
+        '3months' => 'Last 3 months',
+        '6months' => 'Last 6 months',
+        'year' => 'Last year',
     ];
 
     protected $fillable = [
@@ -194,10 +209,95 @@ class Lead extends Model
         return $q->whereIn('stage', self::TABS[$tab][1] ?? [$tab]);
     }
 
+    /**
+     * The chosen period as [from, until) UTC instants, or null for any time.
+     * Days are the institute's days (Clock::tz()), not UTC ones: a lead sent at
+     * 02:00 in Lahore counts as today's.
+     */
+    public static function periodBounds(string $period): ?array
+    {
+        if (! isset(self::PERIODS[$period])) {
+            return null;
+        }
+
+        $today = Clock::now()->startOfDay();
+
+        $from = match ($period) {
+            'today' => $today->copy(),
+            'yesterday' => $today->copy()->subDay(),
+            'week' => $today->copy()->subDays(6),
+            '2weeks' => $today->copy()->subDays(13),
+            'month' => $today->copy()->subMonthNoOverflow(),
+            '3months' => $today->copy()->subMonthsNoOverflow(3),
+            '6months' => $today->copy()->subMonthsNoOverflow(6),
+            'year' => $today->copy()->subYear(),
+        };
+
+        return [$from->utc(), $period === 'yesterday' ? $today->copy()->utc() : null];
+    }
+
+    /**
+     * The Leads screen's filters, shared with its export so the file holds
+     * the same leads the screen shows.
+     *
+     * $owner is '' for everything visible, 'none' for unassigned, 'mine'
+     * (staff), or a user id (leads.all). $period is '' or a key of PERIODS.
+     */
+    public function scopeFilteredFor(Builder $q, User $user, string $owner = '', string $period = ''): Builder
+    {
+        $seeAll = $user->can('leads.all');
+        $since = self::periodBounds($period);
+
+        return $q->visibleTo($user)
+            ->when($since, fn ($q) => $q->where('leads.created_at', '>=', $since[0])
+                ->when($since[1], fn ($q) => $q->where('leads.created_at', '<', $since[1])))
+            ->when($owner === 'none', fn ($q) => $q->whereNull('assigned_to'))
+            ->when(! $seeAll && $owner === 'mine', fn ($q) => $q->where('assigned_to', $user->id))
+            ->when($seeAll && ctype_digit($owner), fn ($q) => $q->where('assigned_to', (int) $owner));
+    }
+
+    /** Leads whose name, phone, email or course interest contains $term. */
+    public function scopeSearch(Builder $q, string $term): Builder
+    {
+        $term = trim($term);
+
+        return $q->when($term !== '', fn ($q) => $q->where(fn ($w) => $w
+            ->where('name', 'like', '%'.$term.'%')
+            ->orWhere('phone', 'like', '%'.$term.'%')
+            ->orWhere('email', 'like', '%'.$term.'%')
+            ->orWhere('course_interest', 'like', '%'.$term.'%')));
+    }
+
     /** Leads still being worked: not won, closed, not interested or not eligible. */
     public function scopeOpen(Builder $q): Builder
     {
         return $q->whereNotIn('stage', self::FINISHED);
+    }
+
+    /**
+     * A link that opens WhatsApp on a chat with the lead, the message already
+     * typed, ready for staff to press Send. Null without a phone number
+     * WhatsApp can reach.
+     *
+     * The message is $template with {name}, {course}, {institute} and
+     * {officer} filled in. The officer is whoever is sending: WhatsApp sends
+     * from the number logged in on their device, not one the link can choose.
+     */
+    public function whatsappUrl(string $template, string $institute, string $officer = ''): ?string
+    {
+        $phone = Contact::normalizePhone((string) $this->phone);
+        if ($phone === null) {
+            return null;
+        }
+
+        $text = strtr($template, [
+            '{name}' => trim((string) $this->name),
+            '{course}' => trim((string) $this->course_interest) ?: 'our courses',
+            '{institute}' => trim($institute) ?: 'our institute',
+            '{officer}' => trim($officer) ?: 'the admissions team',
+        ]);
+
+        return 'https://wa.me/'.preg_replace('/\D+/', '', $phone).'?text='.rawurlencode($text);
     }
 
     public function stageLabel(): string

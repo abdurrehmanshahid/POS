@@ -1,10 +1,10 @@
 <?php
 
 use App\Models\Lead;
+use App\Models\Setting;
 use App\Models\User;
 use App\Services\Audit;
 use App\Services\LeadRotation;
-use App\Support\Clock;
 use App\Support\Format;
 use Illuminate\Database\Eloquent\Builder;
 use Livewire\Volt\Component;
@@ -35,16 +35,7 @@ new class extends Component {
     /** How far back to look, by when a lead came in: '' any time, or a key of PERIODS. */
     public string $period = '';
 
-    public const PERIODS = [
-        'today' => 'Today',
-        'yesterday' => 'Yesterday',
-        'week' => 'Last 7 days',
-        '2weeks' => 'Last 2 weeks',
-        'month' => 'Last month',
-        '3months' => 'Last 3 months',
-        '6months' => 'Last 6 months',
-        'year' => 'Last year',
-    ];
+    public const PERIODS = Lead::PERIODS;
 
     // ---- Add form -----------------------------------------------------------
     public bool $formOpen = false;
@@ -91,33 +82,6 @@ new class extends Component {
     public function updatedPeriod(): void
     {
         $this->resetPage();
-    }
-
-    /**
-     * The chosen period as [from, until) UTC instants, or null for any time.
-     * Days are the institute's days (Clock::tz()), not UTC ones: a lead sent at
-     * 02:00 in Lahore counts as today's.
-     */
-    private function periodBounds(): ?array
-    {
-        if (! isset(self::PERIODS[$this->period])) {
-            return null;
-        }
-
-        $today = Clock::now()->startOfDay();
-
-        $from = match ($this->period) {
-            'today' => $today->copy(),
-            'yesterday' => $today->copy()->subDay(),
-            'week' => $today->copy()->subDays(6),
-            '2weeks' => $today->copy()->subDays(13),
-            'month' => $today->copy()->subMonthNoOverflow(),
-            '3months' => $today->copy()->subMonthsNoOverflow(3),
-            '6months' => $today->copy()->subMonthsNoOverflow(6),
-            'year' => $today->copy()->subYear(),
-        };
-
-        return [$from->utc(), $this->period === 'yesterday' ? $today->copy()->utc() : null];
     }
 
     public function newLead(): void
@@ -187,6 +151,19 @@ new class extends Component {
         $lead->update($changes);
 
         $this->dispatch('bbt-toast', tone: 'ok', title: $lead->name, msg: 'Moved to '.Lead::STAGES[$stage].'.');
+    }
+
+    /**
+     * The WhatsApp button was pressed: the link has opened WhatsApp with the
+     * message typed. A lead still in Initial (Unread) counts as contacted now,
+     * by whoever pressed it; one further along stays where it is.
+     */
+    public function whatsappOpened(int $id): void
+    {
+        $lead = Lead::visibleTo(auth()->user())->findOrFail($id);
+        if ($lead->stage === 'unread') {
+            $this->move($id, 'contacted');
+        }
     }
 
     /** Write, change or clear the lead's comment. */
@@ -282,14 +259,7 @@ new class extends Component {
                 ->orderBy('name')->get(['id', 'name'])
             : collect();
 
-        $since = $this->periodBounds();
-
-        $mine = fn () => Lead::visibleTo($user)
-            ->when($since, fn ($q) => $q->where('leads.created_at', '>=', $since[0])
-                ->when($since[1], fn ($q) => $q->where('leads.created_at', '<', $since[1])))
-            ->when($this->owner === 'none', fn ($q) => $q->whereNull('assigned_to'))
-            ->when(! $seeAll && $this->owner === 'mine', fn ($q) => $q->where('assigned_to', $user->id))
-            ->when($seeAll && ctype_digit($this->owner), fn ($q) => $q->where('assigned_to', (int) $this->owner));
+        $mine = fn () => Lead::filteredFor($user, $this->owner, $this->period);
 
         $counts = $mine()->selectRaw('stage, count(*) as n')->groupBy('stage')->pluck('n', 'stage');
         $tabCounts = collect(Lead::TABS)->map(fn ($t) => (int) $counts->only($t[1])->sum());
@@ -297,15 +267,15 @@ new class extends Component {
 
         $leads = $mine()->inTab($this->tab)
             ->with(['assignee:id,name', 'contacter:id,name,shift_start,shift_end,shift_days', 'commenter:id,name'])
-            ->when($term !== '', fn ($q) => $q->where(fn ($w) => $w
-                ->where('name', 'like', '%'.$term.'%')
-                ->orWhere('phone', 'like', '%'.$term.'%')
-                ->orWhere('email', 'like', '%'.$term.'%')
-                ->orWhere('course_interest', 'like', '%'.$term.'%')))
+            ->search($term)
             ->latest()
             ->paginate(50);
 
+        $settings = Setting::current();
+
         return [
+            'waTemplate' => $settings->leadWhatsappMessage(), 'institute' => (string) $settings->name,
+            'waFrom' => $settings->leadWhatsappNumberLocal(),
             'leads' => $leads, 'tabCounts' => $tabCounts, 'total' => (int) $counts->sum(),
             'seeAll' => $seeAll, 'staff' => $staff,
             'unassigned' => $seeAll ? Lead::whereNull('assigned_to')->count() : 0,
@@ -355,6 +325,11 @@ new class extends Component {
             @if ($seeAll && $unassigned > 0)
                 <button class="btn btn-ghost" wire:click="openShare" title="Share the leads nobody has been given"><x-icon name="users" :size="16" />Share equally <span class="tnum" style="opacity:.65">{{ number_format($unassigned) }}</span></button>
             @endif
+            {{-- The leads in this tab, with the search and filters above. --}}
+            <a href="{{ route('leads.export', array_filter(['tab' => $tab, 'q' => trim($q), 'owner' => $owner, 'period' => $period], fn ($v) => $v !== '')) }}"
+               class="btn btn-ghost" title="Download the leads in this tab, with the search and filters you have chosen">
+                <x-icon name="download" :size="16" />Export CSV
+            </a>
             <button class="btn btn-accent" wire:click="newLead"><x-icon name="plus" :size="16" />Add lead</button>
         </div>
     </div>
@@ -424,6 +399,17 @@ new class extends Component {
                                 <div>
                                     <div style="white-space:nowrap">{{ $lead->phone ?? '—' }}</div>
                                     @if ($lead->email)<div style="font-size:var(--fs-2xs);color:var(--muted);word-break:break-all">{{ $lead->email }}</div>@endif
+                                    @php $waUrl = $lead->whatsappUrl($waTemplate, $institute, auth()->user()->name); @endphp
+                                    @if ($waUrl)
+                                        {{-- Opens WhatsApp with the message typed; staff press Send there. --}}
+                                        <a href="{{ $waUrl }}" target="_blank" rel="noopener" class="btn btn-sm btn-whatsapp"
+                                           @click="$wire.whatsappOpened({{ $lead->id }})"
+                                           title="{{ ($waFrom ? 'Send from '.$waFrom.': check that is the WhatsApp open on this device. ' : '').($lead->stage === 'unread' ? 'Opens your WhatsApp with the message typed and moves the lead to Contacted under your name' : 'Opens your WhatsApp with the message typed') }}">
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.21 3.08c.15.2 2.1 3.2 5.08 4.49.71.31 1.27.49 1.7.63.71.23 1.36.2 1.88.12.57-.09 1.76-.72 2-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35zM12.05 21.5h-.01a9.4 9.4 0 0 1-4.8-1.31l-.34-.2-3.57.94.95-3.48-.22-.36a9.4 9.4 0 0 1-1.44-5.02c0-5.2 4.24-9.44 9.44-9.44a9.38 9.38 0 0 1 9.43 9.45c0 5.2-4.23 9.43-9.44 9.43zm8.03-17.47A11.3 11.3 0 0 0 12.05.7C5.79.7.7 5.79.7 12.05c0 2 .52 3.95 1.52 5.67L.6 23.3l5.72-1.5a11.3 11.3 0 0 0 5.72 1.46h.01c6.26 0 11.35-5.09 11.35-11.35 0-3.03-1.18-5.88-3.32-8.02z"/></svg>
+                                            WhatsApp
+                                        </a>
+                                        @if ($waFrom)<div class="tnum" style="font-size:var(--fs-2xs);color:var(--muted);margin-top:3px;white-space:nowrap">from {{ $waFrom }}</div>@endif
+                                    @endif
                                 </div>
                             </td>
                             <td data-label="Interested in" class="lead-interest">{{ $lead->course_interest ?? '—' }}</td>
