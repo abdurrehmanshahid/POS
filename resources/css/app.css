@@ -305,6 +305,7 @@ td.tnum, th.tnum { white-space: nowrap; }
 :root[data-theme="dark"] .lead-tab:not(.is-active) { color:color-mix(in srgb, var(--tab) 55%, #fff); }
 .lead-tab[data-tab="unread"] { --tab:#2563eb; }
 .lead-tab[data-tab="contacted"] { --tab:#0891b2; }
+.lead-tab[data-tab="not_answering"] { --tab:#ea580c; }
 .lead-tab[data-tab="outline_shared"] { --tab:#7c3aed; }
 .lead-tab[data-tab="demo"] { --tab:#c026d3; }
 .lead-tab[data-tab="interested"] { --tab:#d97706; }
@@ -318,6 +319,10 @@ td.tnum, th.tnum { white-space: nowrap; }
 .shift-days { display:flex; gap:3px; }
 .shift-days button { width:1.9em; height:1.9em; border-radius:6px; border:1px solid var(--border2); background:var(--surface); color:var(--muted); font-size:var(--fs-2xs); font-weight:700; cursor:pointer; }
 .shift-days button.is-on { background:var(--navy); border-color:var(--navy); color:#fff; }
+/* The WhatsApp button beside a lead's number, in WhatsApp's own green. */
+.btn-whatsapp { background:#25d366; color:#06371c; margin-top:6px; height:2.4em; gap:6px; text-decoration:none; }
+.btn-whatsapp:hover { background:#1ebe5a; color:#06371c; }
+.btn-whatsapp svg { width:15px; height:15px; fill:currentColor; flex:none; }
 /* Superadmin Leads: one card per person in the rotation, which doubles as the
    filter for their leads. */
 .lead-rota { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr)); gap:12px; margin-bottom:18px; }

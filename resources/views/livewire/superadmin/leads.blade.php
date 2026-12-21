@@ -26,6 +26,7 @@ new #[Layout('components.layouts.super')] class extends Component {
     public const STAGE_TONES = [
         'unread' => 'iris',
         'contacted' => 'orange',
+        'not_answering' => 'overdue',
         'outline_shared' => 'unpaid',
         'demo' => 'unpaid',
         'interested' => 'paid',
