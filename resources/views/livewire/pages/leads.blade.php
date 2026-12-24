@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Lead;
+use App\Models\LeadAttendance;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\Audit;
@@ -198,11 +199,12 @@ new class extends Component {
             msg: $to ? 'Assigned to '.$to->name.'.' : 'No longer assigned to anyone.');
     }
 
-    /** Ask who to share the unassigned leads between: everyone who gets leads, to start with. */
+    /** Ask who to share the unassigned leads between: everyone who gets leads and is not marked missing today, to start with. */
     public function openShare(LeadRotation $rotation): void
     {
         $this->authorizeShare();
-        $this->sharePeople = $rotation->members()->pluck('id')->map(fn ($id) => (string) $id)->all();
+        $this->sharePeople = $rotation->members()->pluck('id')->diff(LeadAttendance::missingToday())
+            ->map(fn ($id) => (string) $id)->values()->all();
         $this->shareFinished = true;
         $this->shareOpen = true;
     }
@@ -281,6 +283,7 @@ new class extends Component {
             'unassigned' => $seeAll ? Lead::whereNull('assigned_to')->count() : 0,
             'shareCount' => $seeAll && $this->shareOpen ? $this->shareable()->count() : 0,
             'shareMembers' => $seeAll && $this->shareOpen ? app(LeadRotation::class)->members() : collect(),
+            'shareMissing' => $seeAll && $this->shareOpen ? LeadAttendance::missingToday() : collect(),
             // Nobody has contacted a lead that is still unread.
             'showContacted' => $this->tab !== 'unread',
             // How long each lead waited, from reaching someone's list to being contacted.
@@ -518,6 +521,9 @@ new class extends Component {
                             <label wire:key="share-{{ $person->id }}" style="display:flex;align-items:center;gap:10px;padding:6px 0;cursor:pointer">
                                 <input type="checkbox" value="{{ $person->id }}" wire:model.live="sharePeople">
                                 <span style="font-weight:600;color:var(--ink)">{{ $person->name }}</span>
+                                @if ($shareMissing->contains($person->id))
+                                    <span style="font-size:var(--fs-xs);color:var(--over)">Missing today</span>
+                                @endif
                             </label>
                         @endforeach
                         <label style="display:flex;align-items:center;gap:10px;padding:12px 0 0;margin-top:8px;border-top:1px solid var(--border);cursor:pointer">

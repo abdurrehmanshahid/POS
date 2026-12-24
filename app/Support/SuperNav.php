@@ -26,6 +26,7 @@ final class SuperNav
                 ['route' => 'superadmin.students', 'label' => 'Students', 'icon' => 'students'],
                 ['route' => 'superadmin.challans', 'label' => 'Fee challans', 'icon' => 'challans'],
                 ['route' => 'superadmin.leads', 'label' => 'Leads', 'icon' => 'users'],
+                ['route' => 'superadmin.attendance', 'label' => 'Team attendance', 'icon' => 'check-circle'],
             ],
             'Oversight' => [
                 ['route' => 'superadmin.activity', 'label' => 'Activity log', 'icon' => 'activity'],
@@ -45,6 +46,7 @@ final class SuperNav
             'superadmin.students' => ['Students', 'Every record, including removed ones'],
             'superadmin.challans' => ['Fee challans', 'Every challan, and corrections to what it bills'],
             'superadmin.leads' => ['Leads', 'Every lead, who it went to and who contacted it'],
+            'superadmin.attendance' => ['Team attendance', 'Who was in on time, and whose leads were shared out'],
             'superadmin.activity' => ['Activity log', 'Every consequential action, append-only'],
             'superadmin.backups' => ['Backup & export', 'Download the database and per-table CSVs'],
             default => ['Super admin', 'Platform administration'],

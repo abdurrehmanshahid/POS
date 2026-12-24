@@ -48,6 +48,17 @@ return [
         'crm_name' => env('META_CRM_NAME', 'BBT POS'),
     ],
 
+    // The HRMS, for the daily attendance check on people who get leads
+    // (leads:check-attendance). The address of its API without /api, and an
+    // account there with the HR role. With any of the three unset, nothing is
+    // scheduled. The cut-off is HH:MM on the institute's clock.
+    'hrms' => [
+        'url' => env('HRMS_URL'),
+        'email' => env('HRMS_EMAIL'),
+        'password' => env('HRMS_PASSWORD'),
+        'cutoff' => env('LEADS_ATTENDANCE_CUTOFF', '12:00'),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),
