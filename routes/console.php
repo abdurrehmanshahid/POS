@@ -1,5 +1,7 @@
 <?php
 
+use App\Services\HrmsAttendance;
+use App\Services\LeadAttendanceCheck;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -156,3 +158,16 @@ Schedule::command('leads:record-contact-times')
     ->timezone(config('institute.timezone'))
     ->withoutOverlapping(30)
     ->onFailure(fn () => logger()->warning('Recording lead contact times failed — see leads:record-contact-times.'));
+
+/*
+| At the cut-off (12:00), the uncontacted leads of anybody who has not checked in
+| go to those who have. Every five minutes rather than once, because the HRMS may
+| not have read the machine yet or may be unreachable; the command itself does
+| nothing before the cut-off or once the day is settled. Not scheduled until the
+| HRMS is set in .env.
+*/
+Schedule::command('leads:check-attendance')
+    ->everyFiveMinutes()
+    ->when(fn () => HrmsAttendance::configured() && LeadAttendanceCheck::due())
+    ->withoutOverlapping(10)
+    ->onFailure(fn () => logger()->warning('The attendance check on lead staff failed, no leads moved — see leads:check-attendance.'));

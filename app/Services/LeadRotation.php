@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Lead;
+use App\Models\LeadAttendance;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -26,6 +27,9 @@ use Illuminate\Support\Facades\DB;
  * Only people on shift take a turn (User::onShift()). A lead that arrives when
  * nobody is on shift waits in a queue, unassigned, and assignQueued() hands it
  * out when the first person comes on, so its wait before contact starts then.
+ *
+ * Somebody who had not checked in by the daily cut-off takes no turn for the
+ * rest of that day, even if they come in later (LeadAttendanceCheck).
  */
 class LeadRotation
 {
@@ -45,10 +49,12 @@ class LeadRotation
             ->get();
     }
 
-    /** Everyone taking a turn who is on shift now, in turn order. */
+    /** Everyone taking a turn who is on shift now and not marked missing today, in turn order. */
     public function onShift(): Collection
     {
-        return $this->members()->filter(fn (User $u) => $u->onShift())->values();
+        $missing = LeadAttendance::missingToday();
+
+        return $this->members()->filter(fn (User $u) => $u->onShift() && ! $missing->contains($u->id))->values();
     }
 
     /** Whose turn it is, without moving the turn on. Null when nobody is on shift. */
@@ -123,9 +129,11 @@ class LeadRotation
      * (won, closed, not interested, not eligible) stay with them as a record.
      * With nobody on shift, they wait in the queue for the next shift.
      *
+     * With $uncontactedOnly, only leads still in Initial (Unread) move.
+     *
      * @return array<string, int> How many each person got, by name.
      */
-    public function handOver(User $from): array
+    public function handOver(User $from, bool $uncontactedOnly = false): array
     {
         if ($this->members()->isEmpty()) {
             return [];
@@ -133,6 +141,7 @@ class LeadRotation
 
         $given = [];
         Lead::open()->where('assigned_to', $from->id)
+            ->when($uncontactedOnly, fn ($q) => $q->where('stage', 'unread'))
             ->orderBy('created_at')->orderBy('id')->pluck('id')
             ->each(function (int $id) use (&$given) {
                 $user = $this->next();
